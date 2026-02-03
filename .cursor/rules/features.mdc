@@ -1,0 +1,14 @@
+---
+alwaysApply: false
+---
+These are the features
+Vectorized where appropriate
+
+RSI_h (Relative Strength Index per horizon)
+ATR_pct_h (ATR(h)/close)
+VOLR_h (volume ratio: volume/mean(volume,h))
+MACD_hist_h (horizon‑scaled MACD histogram; slow=h, fast≈0.46h, signal≈0.35h)
+BBW_h (Bollinger Band width: (upper−lower)/SMA_h = 4σ/SMA_h)
+ADX_h (Average Directional Index per horizon)
+
+Horizons used: [1, 12, 24, 48, 72, 120]

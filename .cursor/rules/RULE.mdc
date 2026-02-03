@@ -1,0 +1,4 @@
+---
+alwaysApply: true
+---
+When pushing to github, regardless of branch, do not delete or remove files from the workspace. IF they are not being pushed/committed for whatever reason, do not simply delete them from the workspace.

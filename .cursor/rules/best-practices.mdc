@@ -1,0 +1,10 @@
+---
+alwaysApply: true
+---
+ - 100% confidence is almost always wrong. Investigate
+ - NEVER USE SYNTHETIC OR FAKE FEATURES OR CALCULATIONS
+ - Less is more. Simplicity is better. Don't sacrifice functionality, but prioritize simple solutions
+  - Don't implement or add fallback measures that can potentially hide issues.  Allow programs/code to fail fast so we can identify issues more easily
+
+
+If using abbreviations, every 1/5 times, include the full spelled out name 

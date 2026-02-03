@@ -1,0 +1,39 @@
+pandas>=2.2.0
+numpy>=1.26.0
+scipy>=1.12.0
+scikit-learn>=1.4.0
+statsmodels>=0.14.0
+matplotlib>=3.8.0
+seaborn>=0.13.0
+pmdarima>=2.0.0
+pyarrow>=15.0.0
+
+# Risk Metrics & Performance
+quantstats>=0.0.62
+
+# Volatility Modeling
+arch>=6.0
+
+# Memory Analysis
+hurst>=0.0.5
+
+# Regime Detection
+hmmlearn>=0.3.0
+
+# Change Point Detection
+ruptures>=1.1.8
+
+# Causal Discovery
+tigramite>=5.2
+
+# Non-Linear Dependencies
+dcor>=0.6
+
+# Factor Analysis
+alphalens-reloaded>=0.4.5
+linearmodels>=5.0
+
+# Cross-Validation
+skfolio>=0.3.0
+
+

@@ -1,0 +1,554 @@
+---
+description: When implementing telemetry
+alwaysApply: false
+---
+# HMM Telemetry Primer — Turning Probabilities into Trading Intelligence
+
+**Goal.** Make your precursor HMMs (2‑state, 3‑state, 5‑state) far more useful by emitting *telemetry*—probability‑ and structure‑based diagnostics—and using them as features and controls in your Meta HMM and downstream signal models.
+
+---
+
+## 1) What is “Telemetry” in an HMM?
+
+When an HMM runs each hour, it yields more than a hard state label. The *probabilistic* outputs and *structural* parameters form **telemetry**:
+
+* **Posterior probabilities** $p_t$: HMM’s belief over states at time $t$. For $K$ states, $p_t \in \mathbb{R}^K$, $\sum_i p_t(i)=1$.
+* **Transition matrix** $A$: $K\times K$, where $A_{ij}=P(s_{t+1}=j\mid s_t=i)$.
+* **Viterbi path** $\hat{s}_{1:t}$: most likely state sequence (argmax labels).
+* (Optional) **Per‑step likelihood / surprise**: how unexpected the new observation was.
+
+From these, derive compact **telemetry features** that summarize certainty, momentum, and transition risk.
+
+---
+
+## 2) Telemetry Feature Catalog (works for K=2,3,5)
+
+| Feature                    | Definition (for K states)                                                                           | Interpretation                                             | Typical Uses                                |
+| -------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------- |
+| **Entropy**                | $H_t = -\sum_i p_t(i)\log(p_t(i)+\varepsilon)$; often normalize by $\log K$                         | Low $H$ = high confidence; high $H$ = uncertainty/boundary | Filters, position sizing, confidence gating |
+| **Top‑2 Margin**           | $m_t = p_t^{(1)} - p_t^{(2)}$ (largest minus 2nd largest prob)                                      | Scale‑free confidence                                      | Filters, confidence gating                  |
+| **Gini Confidence**        | $1-\sum_i p_t(i)^2$ (or its complement)                                                             | Cheaper proxy for entropy                                  | Same as above                               |
+| **Logit / Log‑odds**       | K=2: $\ell_t = \log\tfrac{p_t(1)}{1-p_t(1)+\varepsilon}$; K>2: pairwise log‑odds vs reference class | Linearizes probabilities, better for linear models         | Meta features, trend intensity              |
+| **Probability Deltas**     | $\Delta p_t = p_t - p_{t-1}$, and optionally $\Delta^2 p_t$                                         | Detects forming transitions                                | Flip detectors, early warnings              |
+| **Smoothed Probabilities** | $\tilde{p}_t = EMA_\alpha(p_t)$, e.g., 3h/12h                                                       | De‑noise + persistence capture                             | Stability, strength                         |
+| **Run Length**             | Hours since last state change in Viterbi path                                                       | Regime age (young vs fatigued)                             | Sizing, exit bias                           |
+| **Expected Stay Prob**     | $S_t = \sum_i p_t(i)\,A_{ii}$                                                                       | Probability we stay in same state next hour                | Stability proxy                             |
+| **Hazard (Flip Risk)**     | $h_t = 1 - S_t$                                                                                     | Probability of switching next hour                         | Flip detectors, caution flags               |
+| **Predicted Next Dist.**   | $p_{t+1\mid t} = p_t^\top A$                                                                        | One‑step lookahead distribution                            | Early flip signal                           |
+| **Will‑Flip Flag**         | $\arg\max p_t \neq \arg\max (p_t A)$                                                                | Argmax about to change                                     | Binary caution toggle                       |
+| **Surprise** (opt.)        | $-\log P(y_t\mid y_{1:t-1})$                                                                        | Observational shock                                        | Outlier guard, re‑weighting                 |
+
+> **Combining features.** You can stack them or create composites like **RegimeStrength** (confidence + persistence) and **FlipRisk** (hazard + rising entropy). In practice, a small meta learner (logistic/LGBM) learns better weights than manual tuning.
+
+---
+
+## 3) Why “Lagged Day Features” Matter (causality / leakage)
+
+If your meta model predicts the state at $t+H$ (e.g., 24h ahead), day‑based inputs computed “as of now” include information that heavily influences the next day—creating a *persistence leakage*. Fix: **shift day features back by $H$** so they describe $t-H$ when predicting $t+H$. Hour features remain at $t$ (nowcasting), while lagged day features forecast.
+
+---
+
+## 4) Drop‑in Telemetry Implementation (Python)
+
+```python
+import numpy as np
+import pandas as pd
+
+def hmm_telemetry(prob_df: pd.DataFrame, A: np.ndarray, viterbi: pd.Series, ema_spans=(3,12)):
+    """
+    prob_df: columns ['p_s0','p_s1', ... 'p_s{K-1}'] at each hour t
+    A: (K,K) transition matrix
+    viterbi: most-likely state path (ints 0..K-1)
+    Returns: DataFrame with telemetry features indexed like prob_df
+    """
+    out = pd.DataFrame(index=prob_df.index)
+    P = prob_df.values  # shape (T,K)
+    eps = 1e-12
+    K = P.shape[1]
+
+    # Entropy (normalized)
+    H = -(P * np.log(P + eps)).sum(axis=1)
+    out['entropy'] = H / np.log(K)
+
+    # Margin (top1 - top2)
+    sortP = np.sort(P, axis=1)[:, ::-1]
+    out['margin_top2'] = sortP[:,0] - sortP[:,1]
+
+    # Gini confidence (1 - impurity)
+    out['gini_conf'] = 1.0 - (P**2).sum(axis=1)
+
+    # Log-odds: K=2 uses a single logit; K>2 add log-odds vs a reference class (0)
+    if K == 2:
+        out['logit_s1'] = np.log(P[:,1] / (P[:,0] + eps))
+        out['p_s1'] = P[:,1]
+    else:
+        ref = 0
+        for j in range(1, K):
+            out[f'logodds_{j}_vs_{ref}'] = np.log((P[:,j] + eps) / (P[:,ref] + eps))
+
+    # Probability deltas and (optional) accel
+    P_shift = np.roll(P, 1, axis=0); P_shift[0,:] = np.nan
+    dP = P - P_shift
+    for j in range(K):
+        out[f'dp_s{j}'] = dP[:,j]
+    top_idx = P.argmax(axis=1)
+    top_prob = P[np.arange(len(P)), top_idx]
+    out['d_topprob'] = top_prob - np.roll(top_prob, 1); out.iloc[0, out.columns.get_loc('d_topprob')] = np.nan
+
+    # EMA smooths of top state's probability
+    s = pd.Series(top_prob, index=prob_df.index)
+    for span in ema_spans:
+        out[f'topprob_ema_{span}h'] = s.ewm(span=span, adjust=False).mean()
+
+    # Run-length since last Viterbi switch
+    rl = np.zeros(len(viterbi), dtype=int)
+    last = viterbi.iloc[0]
+    run = 0
+    for t, st in enumerate(viterbi):
+        if st == last: run += 1
+        else: run = 1; last = st
+        rl[t] = run
+    out['run_length'] = rl
+
+    # Expected stay probability & hazard
+    S = (P * np.diag(A)).sum(axis=1)
+    out['stay_prob'] = S
+    out['hazard'] = 1.0 - S
+
+    # Next-step predicted distribution and "about to flip?"
+    P_next = (P @ A)  # shape (T,K)
+    cur_argmax = P.argmax(axis=1)
+    next_argmax = P_next.argmax(axis=1)
+    out['will_flip_argmax'] = (cur_argmax != next_argmax).astype(int)
+
+    return out
+```
+
+**Useful helpers** (scaling, composites):
+
+```python
+def rolling_z(series: pd.Series, window=240, min_periods=120):
+    mu = series.rolling(window, min_periods=min_periods).mean()
+    sd = series.rolling(window, min_periods=min_periods).std(ddof=0)
+    return (series - mu) / (sd.replace(0, np.nan))
+
+# Example composites (after standardizing inputs):
+# RegimeStrength: high margin, low entropy, high stay_prob, persistent top-prob
+# FlipRisk: high hazard, rising entropy, falling top-prob
+
+def regime_strength(df):
+    z = lambda c: (df[c] - df[c].mean()) / (df[c].std(ddof=0) + 1e-9)
+    return (
+        + z('margin_top2')
+        - z('entropy')
+        + z('stay_prob')
+        + z('topprob_ema_12h')
+    )
+
+def flip_risk(df):
+    z = lambda c: (df[c] - df[c].mean()) / (df[c].std(ddof=0) + 1e-9)
+    return (
+        + z('hazard')
+        + z('entropy')
+        - z('d_topprob').fillna(0)
+    )
+```
+
+---
+
+## 5) Using Telemetry — Standalone & Combined
+
+### A) Standalone signals
+
+* **Confidence filters**: Require $\text{entropy} < q_{0.6}$ and $\text{margin} > q_{0.6}$ before entering trend strategies; skip low‑confidence hours.
+* **Position sizing**: Size $\propto \sigma(\text{RegimeStrength})$ or $\propto 1-\text{hazard}$. Cap and floor for stability.
+* **Flip detectors**: Trigger caution/exit if (i) $\text{hazard}$ rises above a percentile (e.g., 80th), (ii) **will\_flip\_argmax=1**, (iii) **entropy** rises and **d\_topprob** falls.
+* **State aging**: Use **run\_length** to cut size late in a regime or demand stronger confirmation for late entries.
+
+### B) Combined richer features
+
+* **RegimeStrength**: A composite of confidence + persistence (example above). Use as a continuous feature in downstream models or to modulate thresholds.
+* **FlipRisk**: Composite of hazard + uncertainty dynamics. Good for exit rules, cool‑down timers, or dampening aggressive entries.
+* **Adaptive thresholds**: Compute deciles of entropy/hazard *on the training window*, then apply percentile thresholds OOS. Update periodically to follow market drift.
+
+---
+
+## 6) Integrating Telemetry into Meta HMM Training
+
+**Pattern 1 — Feature enrichment for Meta‑HMM5.**
+
+1. Compute **hour‑HMM2 telemetry at time t**: entropy, margin, hazard, run\_length, EMAs, logit/log‑odds, deltas.
+2. Build meta dataset for horizon $H$ (e.g., 24h):
+
+   * Label: state at $t+H$ (for 5‑state) or Bear/Range/Bull (3‑state compressed).
+   * Features: hour features at $t$, **day features lagged by H**, **HMM2 telemetry at t**.
+3. Train a simple, regularized classifier (Logistic or shallow LightGBM). Evaluate on a reserved tail slice.
+
+**Pattern 2 — Gating & calibration.**
+
+* Use **entropy/margin** to gate meta predictions (e.g., defer or shrink probabilities when uncertainty is high).
+* Use **hazard** to temper persistence: when hazard is high, avoid over‑committing to the current state.
+
+**Pattern 3 — Label improvements (2‑state).**
+
+* Build a “trend‑with‑persistence” label using multi‑window (12/24/48h) directional agreement; then use HMM2 telemetry as *features* to predict it.
+
+---
+
+## 7) Horizon‑Aligned Dataset Builder (with day‑lagging)
+
+```python
+def make_training_frame(raw_df, horizon_hours, day_cols, hour_cols, hmm2_tel_cols):
+    # 1) Label at t+H (5-state or 3-state label prepared upstream)
+    y = raw_df['meta_target'].shift(-horizon_hours)
+
+    # 2) Lag day-based features by H to avoid leakage
+    df = raw_df.copy()
+    for c in day_cols:
+        df[c + f'_lag{horizon_hours}'] = df[c].shift(horizon_hours)
+
+    X = pd.concat([
+        df[hour_cols],
+        df[[c + f'_lag{horizon_hours}' for c in day_cols]],
+        df[hmm2_tel_cols]  # telemetry computed at time t
+    ], axis=1)
+
+    # 3) Align, drop NA from shifting
+    X, y = X.align(y, join='inner', axis=0)
+    mask = X.notna().all(axis=1) & y.notna()
+    return X.loc[mask], y.loc[mask]
+```
+
+---
+
+## 8) 2‑State vs 3/5‑State: what changes?
+
+* **Entropy / margin / Gini**: identical definitions (normalize entropy by $\log K$).
+* **Log‑odds**: 2‑state uses a single logit; K>2 uses pairwise log‑odds vs a reference class (e.g., Range).
+* **Hazard / stay\_prob / next dist.**: identical formulas using $A$, regardless of K.
+* **Run\_length**: Viterbi path exists for any K.
+
+> For 3‑state (Bear/Range/Bull): margin (top1−top2) is particularly robust; also keep log‑odds of Bull vs Range and Bear vs Range as two features.
+
+---
+
+## 9) Evaluation & Monitoring
+
+* **Metrics**: Brier score, log‑loss, ECE (calibration). Report by telemetry bins (e.g., entropy deciles) to see where the model is reliable.
+* **Diversity**: Track probability correlations between models and between horizons; prefer ensembles that are *good and different*.
+* **No‑leakage discipline**: All telemetry must be computed at $t$ with info available at $t$; day features must be lagged by $H$ when predicting $t+H$.
+
+---
+
+## 10) Quick Recipes
+
+**(a) One‑hour Flip Detector**
+
+* Condition: (hazard in top 20%) AND (will\_flip\_argmax==1) AND (entropy rising over last 3h).
+* Action: cut position size by 50% or tighten stop/exit.
+
+**(b) Trend Strength Meter**
+
+* Score = $\sigma(\text{RegimeStrength})$. Use as a multiplier for signal conviction and capital allocation.
+
+**(c) Position Sizer**
+
+* Size = base\_size × clip$[0.2, 1.0], \; 1 − \text{hazard}$. Optional: damp further when entropy > 0.8.
+
+---
+
+## 11) Where to wire this into your codebase
+
+1. **Precursor HMM stage** (hourly): save $p_t$, $A$, and Viterbi; call `hmm_telemetry(...)` and persist the resulting columns.
+2. **Feature assembly**: join telemetry with existing hour features and lagged day features.
+3. **Meta training**: include a curated subset (entropy, margin, hazard, run\_length, top‑prob EMAs, select log‑odds/deltas) to avoid overfitting. Start with Logistic; probe LightGBM (depth≤5, strong L2, feature/bagging fractions).
+4. **Downstream strategy**: use telemetry composites for gating, sizing, and flip control—even when meta predictions are unchanged, telemetry often boosts *risk‑adjusted* performance.
+
+---
+
+### Bottom line
+
+You’re not limited to hard state labels. The geometry of the posterior $p_t$, its *dynamics*, and the transition math in $A$ yield a rich, orthogonal set of signals. Use telemetry to:
+
+* **Stabilize** your meta learner (confidence‑aware training and gating),
+* **Nowcast** transitions (hazard, will‑flip),
+* **Size** positions intelligently (RegimeStrength, 1−hazard), and
+* **Adapt** to drift (percentile thresholds, rolling z‑scores).
+
+Telemetry is a low‑complexity, high‑leverage upgrade: easy to compute from what you already have, generalizes to any number of states, and plays beautifully with both linear baselines and shallow tree probes.
+
+# HMM Telemetry Primer — Turning Probabilities into Trading Intelligence
+
+**Goal.** Make your precursor HMMs (2‑state, 3‑state, 5‑state) far more useful by emitting *telemetry*—probability‑ and structure‑based diagnostics—and using them as features and controls in your Meta HMM and downstream signal models.
+
+---
+
+## 1) What is “Telemetry” in an HMM?
+
+When an HMM runs each hour, it yields more than a hard state label. The *probabilistic* outputs and *structural* parameters form **telemetry**:
+
+* **Posterior probabilities** $p_t$: HMM’s belief over states at time $t$. For $K$ states, $p_t \in \mathbb{R}^K$, $\sum_i p_t(i)=1$.
+* **Transition matrix** $A$: $K\times K$, where $A_{ij}=P(s_{t+1}=j\mid s_t=i)$.
+* **Viterbi path** $\hat{s}_{1:t}$: most likely state sequence (argmax labels).
+* (Optional) **Per‑step likelihood / surprise**: how unexpected the new observation was.
+
+From these, derive compact **telemetry features** that summarize certainty, momentum, and transition risk.
+
+---
+
+## 2) Telemetry Feature Catalog (works for K=2,3,5)
+
+| Feature                    | Definition (for K states)                                                                           | Interpretation                                             | Typical Uses                                |
+| -------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------- |
+| **Entropy**                | $H_t = -\sum_i p_t(i)\log(p_t(i)+\varepsilon)$; often normalize by $\log K$                         | Low $H$ = high confidence; high $H$ = uncertainty/boundary | Filters, position sizing, confidence gating |
+| **Top‑2 Margin**           | $m_t = p_t^{(1)} - p_t^{(2)}$ (largest minus 2nd largest prob)                                      | Scale‑free confidence                                      | Filters, confidence gating                  |
+| **Gini Confidence**        | $1-\sum_i p_t(i)^2$ (or its complement)                                                             | Cheaper proxy for entropy                                  | Same as above                               |
+| **Logit / Log‑odds**       | K=2: $\ell_t = \log\tfrac{p_t(1)}{1-p_t(1)+\varepsilon}$; K>2: pairwise log‑odds vs reference class | Linearizes probabilities, better for linear models         | Meta features, trend intensity              |
+| **Probability Deltas**     | $\Delta p_t = p_t - p_{t-1}$, and optionally $\Delta^2 p_t$                                         | Detects forming transitions                                | Flip detectors, early warnings              |
+| **Smoothed Probabilities** | $\tilde{p}_t = EMA_\alpha(p_t)$, e.g., 3h/12h                                                       | De‑noise + persistence capture                             | Stability, strength                         |
+| **Run Length**             | Hours since last state change in Viterbi path                                                       | Regime age (young vs fatigued)                             | Sizing, exit bias                           |
+| **Expected Stay Prob**     | $S_t = \sum_i p_t(i)\,A_{ii}$                                                                       | Probability we stay in same state next hour                | Stability proxy                             |
+| **Hazard (Flip Risk)**     | $h_t = 1 - S_t$                                                                                     | Probability of switching next hour                         | Flip detectors, caution flags               |
+| **Predicted Next Dist.**   | $p_{t+1\mid t} = p_t^\top A$                                                                        | One‑step lookahead distribution                            | Early flip signal                           |
+| **Will‑Flip Flag**         | $\arg\max p_t \neq \arg\max (p_t A)$                                                                | Argmax about to change                                     | Binary caution toggle                       |
+| **Surprise** (opt.)        | $-\log P(y_t\mid y_{1:t-1})$                                                                        | Observational shock                                        | Outlier guard, re‑weighting                 |
+
+> **Combining features.** You can stack them or create composites like **RegimeStrength** (confidence + persistence) and **FlipRisk** (hazard + rising entropy). In practice, a small meta learner (logistic/LGBM) learns better weights than manual tuning.
+
+---
+
+## 3) Why “Lagged Day Features” Matter (causality / leakage)
+
+If your meta model predicts the state at $t+H$ (e.g., 24h ahead), day‑based inputs computed “as of now” include information that heavily influences the next day—creating a *persistence leakage*. Fix: **shift day features back by $H$** so they describe $t-H$ when predicting $t+H$. Hour features remain at $t$ (nowcasting), while lagged day features forecast.
+
+---
+
+## 4) Drop‑in Telemetry Implementation (Python)
+
+```python
+import numpy as np
+import pandas as pd
+
+def hmm_telemetry(prob_df: pd.DataFrame, A: np.ndarray, viterbi: pd.Series, ema_spans=(3,12)):
+    """
+    prob_df: columns ['p_s0','p_s1', ... 'p_s{K-1}'] at each hour t
+    A: (K,K) transition matrix
+    viterbi: most-likely state path (ints 0..K-1)
+    Returns: DataFrame with telemetry features indexed like prob_df
+    """
+    out = pd.DataFrame(index=prob_df.index)
+    P = prob_df.values  # shape (T,K)
+    eps = 1e-12
+    K = P.shape[1]
+
+    # Entropy (normalized)
+    H = -(P * np.log(P + eps)).sum(axis=1)
+    out['entropy'] = H / np.log(K)
+
+    # Margin (top1 - top2)
+    sortP = np.sort(P, axis=1)[:, ::-1]
+    out['margin_top2'] = sortP[:,0] - sortP[:,1]
+
+    # Gini confidence (1 - impurity)
+    out['gini_conf'] = 1.0 - (P**2).sum(axis=1)
+
+    # Log-odds: K=2 uses a single logit; K>2 add log-odds vs a reference class (0)
+    if K == 2:
+        out['logit_s1'] = np.log(P[:,1] / (P[:,0] + eps))
+        out['p_s1'] = P[:,1]
+    else:
+        ref = 0
+        for j in range(1, K):
+            out[f'logodds_{j}_vs_{ref}'] = np.log((P[:,j] + eps) / (P[:,ref] + eps))
+
+    # Probability deltas and (optional) accel
+    P_shift = np.roll(P, 1, axis=0); P_shift[0,:] = np.nan
+    dP = P - P_shift
+    for j in range(K):
+        out[f'dp_s{j}'] = dP[:,j]
+    top_idx = P.argmax(axis=1)
+    top_prob = P[np.arange(len(P)), top_idx]
+    out['d_topprob'] = top_prob - np.roll(top_prob, 1); out.iloc[0, out.columns.get_loc('d_topprob')] = np.nan
+
+    # EMA smooths of top state's probability
+    s = pd.Series(top_prob, index=prob_df.index)
+    for span in ema_spans:
+        out[f'topprob_ema_{span}h'] = s.ewm(span=span, adjust=False).mean()
+
+    # Run-length since last Viterbi switch
+    rl = np.zeros(len(viterbi), dtype=int)
+    last = viterbi.iloc[0]
+    run = 0
+    for t, st in enumerate(viterbi):
+        if st == last: run += 1
+        else: run = 1; last = st
+        rl[t] = run
+    out['run_length'] = rl
+
+    # Expected stay probability & hazard
+    S = (P * np.diag(A)).sum(axis=1)
+    out['stay_prob'] = S
+    out['hazard'] = 1.0 - S
+
+    # Next-step predicted distribution and "about to flip?"
+    P_next = (P @ A)  # shape (T,K)
+    cur_argmax = P.argmax(axis=1)
+    next_argmax = P_next.argmax(axis=1)
+    out['will_flip_argmax'] = (cur_argmax != next_argmax).astype(int)
+
+    return out
+```
+
+**Useful helpers** (scaling, composites):
+
+```python
+def rolling_z(series: pd.Series, window=240, min_periods=120):
+    mu = series.rolling(window, min_periods=min_periods).mean()
+    sd = series.rolling(window, min_periods=min_periods).std(ddof=0)
+    return (series - mu) / (sd.replace(0, np.nan))
+
+# Example composites (after standardizing inputs):
+# RegimeStrength: high margin, low entropy, high stay_prob, persistent top-prob
+# FlipRisk: high hazard, rising entropy, falling top-prob
+
+def regime_strength(df):
+    z = lambda c: (df[c] - df[c].mean()) / (df[c].std(ddof=0) + 1e-9)
+    return (
+        + z('margin_top2')
+        - z('entropy')
+        + z('stay_prob')
+        + z('topprob_ema_12h')
+    )
+
+def flip_risk(df):
+    z = lambda c: (df[c] - df[c].mean()) / (df[c].std(ddof=0) + 1e-9)
+    return (
+        + z('hazard')
+        + z('entropy')
+        - z('d_topprob').fillna(0)
+    )
+```
+
+---
+
+## 5) Using Telemetry — Standalone & Combined
+
+### A) Standalone signals
+
+* **Confidence filters**: Require $\text{entropy} < q_{0.6}$ and $\text{margin} > q_{0.6}$ before entering trend strategies; skip low‑confidence hours.
+* **Position sizing**: Size $\propto \sigma(\text{RegimeStrength})$ or $\propto 1-\text{hazard}$. Cap and floor for stability.
+* **Flip detectors**: Trigger caution/exit if (i) $\text{hazard}$ rises above a percentile (e.g., 80th), (ii) **will\_flip\_argmax=1**, (iii) **entropy** rises and **d\_topprob** falls.
+* **State aging**: Use **run\_length** to cut size late in a regime or demand stronger confirmation for late entries.
+
+### B) Combined richer features
+
+* **RegimeStrength**: A composite of confidence + persistence (example above). Use as a continuous feature in downstream models or to modulate thresholds.
+* **FlipRisk**: Composite of hazard + uncertainty dynamics. Good for exit rules, cool‑down timers, or dampening aggressive entries.
+* **Adaptive thresholds**: Compute deciles of entropy/hazard *on the training window*, then apply percentile thresholds OOS. Update periodically to follow market drift.
+
+---
+
+## 6) Integrating Telemetry into Meta HMM Training
+
+**Pattern 1 — Feature enrichment for Meta‑HMM5.**
+
+1. Compute **hour‑HMM2 telemetry at time t**: entropy, margin, hazard, run\_length, EMAs, logit/log‑odds, deltas.
+2. Build meta dataset for horizon $H$ (e.g., 24h):
+
+   * Label: state at $t+H$ (for 5‑state) or Bear/Range/Bull (3‑state compressed).
+   * Features: hour features at $t$, **day features lagged by H**, **HMM2 telemetry at t**.
+3. Train a simple, regularized classifier (Logistic or shallow LightGBM). Evaluate on a reserved tail slice.
+
+**Pattern 2 — Gating & calibration.**
+
+* Use **entropy/margin** to gate meta predictions (e.g., defer or shrink probabilities when uncertainty is high).
+* Use **hazard** to temper persistence: when hazard is high, avoid over‑committing to the current state.
+
+**Pattern 3 — Label improvements (2‑state).**
+
+* Build a “trend‑with‑persistence” label using multi‑window (12/24/48h) directional agreement; then use HMM2 telemetry as *features* to predict it.
+
+---
+
+## 7) Horizon‑Aligned Dataset Builder (with day‑lagging)
+
+```python
+def make_training_frame(raw_df, horizon_hours, day_cols, hour_cols, hmm2_tel_cols):
+    # 1) Label at t+H (5-state or 3-state label prepared upstream)
+    y = raw_df['meta_target'].shift(-horizon_hours)
+
+    # 2) Lag day-based features by H to avoid leakage
+    df = raw_df.copy()
+    for c in day_cols:
+        df[c + f'_lag{horizon_hours}'] = df[c].shift(horizon_hours)
+
+    X = pd.concat([
+        df[hour_cols],
+        df[[c + f'_lag{horizon_hours}' for c in day_cols]],
+        df[hmm2_tel_cols]  # telemetry computed at time t
+    ], axis=1)
+
+    # 3) Align, drop NA from shifting
+    X, y = X.align(y, join='inner', axis=0)
+    mask = X.notna().all(axis=1) & y.notna()
+    return X.loc[mask], y.loc[mask]
+```
+
+---
+
+## 8) 2‑State vs 3/5‑State: what changes?
+
+* **Entropy / margin / Gini**: identical definitions (normalize entropy by $\log K$).
+* **Log‑odds**: 2‑state uses a single logit; K>2 uses pairwise log‑odds vs a reference class (e.g., Range).
+* **Hazard / stay\_prob / next dist.**: identical formulas using $A$, regardless of K.
+* **Run\_length**: Viterbi path exists for any K.
+
+> For 3‑state (Bear/Range/Bull): margin (top1−top2) is particularly robust; also keep log‑odds of Bull vs Range and Bear vs Range as two features.
+
+---
+
+## 9) Evaluation & Monitoring
+
+* **Metrics**: Brier score, log‑loss, ECE (calibration). Report by telemetry bins (e.g., entropy deciles) to see where the model is reliable.
+* **Diversity**: Track probability correlations between models and between horizons; prefer ensembles that are *good and different*.
+* **No‑leakage discipline**: All telemetry must be computed at $t$ with info available at $t$; day features must be lagged by $H$ when predicting $t+H$.
+
+---
+
+## 10) Quick Recipes
+
+**(a) One‑hour Flip Detector**
+
+* Condition: (hazard in top 20%) AND (will\_flip\_argmax==1) AND (entropy rising over last 3h).
+* Action: cut position size by 50% or tighten stop/exit.
+
+**(b) Trend Strength Meter**
+
+* Score = $\sigma(\text{RegimeStrength})$. Use as a multiplier for signal conviction and capital allocation.
+
+**(c) Position Sizer**
+
+* Size = base\_size × clip$[0.2, 1.0], \; 1 − \text{hazard}$. Optional: damp further when entropy > 0.8.
+
+---
+
+## 11) Where to wire this into your codebase
+
+1. **Precursor HMM stage** (hourly): save $p_t$, $A$, and Viterbi; call `hmm_telemetry(...)` and persist the resulting columns.
+2. **Feature assembly**: join telemetry with existing hour features and lagged day features.
+3. **Meta training**: include a curated subset (entropy, margin, hazard, run\_length, top‑prob EMAs, select log‑odds/deltas) to avoid overfitting. Start with Logistic; probe LightGBM (depth≤5, strong L2, feature/bagging fractions).
+4. **Downstream strategy**: use telemetry composites for gating, sizing, and flip control—even when meta predictions are unchanged, telemetry often boosts *risk‑adjusted* performance.
+
+---
+
+### Bottom line
+
+You’re not limited to hard state labels. The geometry of the posterior $p_t$, its *dynamics*, and the transition math in $A$ yield a rich, orthogonal set of signals. Use telemetry to:
+
+* **Stabilize** your meta learner (confidence‑aware training and gating),
+* **Nowcast** transitions (hazard, will‑flip),
+* **Size** positions intelligently (RegimeStrength, 1−hazard), and
+* **Adapt** to drift (percentile thresholds, rolling z‑scores).
+
+Telemetry is a low‑complexity, high‑leverage upgrade: easy to compute from what you already have, generalizes to any number of states, and plays beautifully with both linear baselines and shallow tree probes.
+

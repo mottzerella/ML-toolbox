@@ -1,0 +1,4 @@
+---
+alwaysApply: true
+---
+When solving an issue, when things haven't gone according to plan, or when the user tells you to solve an error or debug, always ask 'why could this possibly be happening' about each successive cause, until you arrive at the root cause or reach an impasse.  This could lead to a philosophical loop, but it should always help you pinpoint the ultimate reason why things happen the way that they do.  

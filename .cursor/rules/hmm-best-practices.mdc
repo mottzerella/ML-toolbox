@@ -1,0 +1,307 @@
+---
+alwaysApply: false
+---
+# HMM EVALUATION AND ENHANCEMENT CHECKLIST
+
+# A) Model fit & segmentation quality
+
+* **Out-of-sample log-likelihood (LL) & perplexity**
+  *How:* compute rolling OOS LL; `perplexity = exp(−LL/N)`.
+  *Look for:* higher LL, lower perplexity; small train–valid gap.
+  *Interpret:* If OOS LL drops > \~1σ from 90-day mean → refresh features, consider fewer states, regularize; schedule retrain.
+
+* **Model selection (AIC/BIC/ICL)**
+  *How:* evaluate on candidate (#states × emission family); `ICL ≈ BIC + posterior-entropy penalty`.
+  *Look for:* lowest ICL among near-ties.
+  *Interpret:* Prefer parsimonious, crisp states; if many micro-states win only in AIC, you’re overfitting.
+
+* **Posterior entropy & confidence**
+  *How:* `H_t = −∑_i p_i log p_i`; `max_p_t = max_i p_i`.
+  *Look for:* sustained high entropy or `max_p_t < 0.6`.
+  *Interpret:* You’re in transition/uncertainty → down-weight risk, use soft gating or a transition policy.
+
+* **Transition matrix & expected durations**
+  *How:* inspect `A`; `E[D_i] = 1/(1−a_ii)`; switching rate (# flips/time).
+  *Look for:* realistic persistence; not too sticky, not chattery.
+  *Interpret:*
+  – Too many flips → add hysteresis/min-hold or Sticky HMM.
+  – Unrealistic long/short durations → try HSMM.
+
+* **Dwell-time realism**
+  *How:* compare empirical run-lengths vs geometric implied; KS statistic.
+  *Look for:* KS > \~0.2 (rule of thumb) or clear mismatch in tails.
+  *Interpret:* HSMM (explicit duration) will better fit transitions.
+
+* **State separation in feature/return space**
+  *How:* per-state means/SDs; pairwise JS/KL/Wasserstein; PCA/2D ellipses.
+  *Look for:* large, stable between-state distances on economically relevant variables.
+  *Interpret:* Weak separation → refine features, consider heavy-tailed emissions (Student-t), reduce #states, or simplify Σ.
+
+* **Parameter stability across refits**
+  *How:* multiple seeds/bootstraps; align states (Hungarian); Adjusted Rand Index (ARI) & drift of μ/Σ.
+  *Look for:* ARI consistently high; small parameter drift.
+  *Interpret:* Low stability → diagonal/shrunk covariances, stronger priors (Bayesian HMM), fewer states.
+
+* **Stationary distribution & occupancy**
+  *How:* solve `πA=π`; compare to realized time in state.
+  *Look for:* large divergences over long windows.
+  *Interpret:* Indicates non-stationarity/drift → increase retrain cadence; consider TVTP (covariate-driven transitions).
+
+---
+
+# B) Predictive utility (states → future behavior)
+
+* **State-conditioned return & risk**
+  *How:* `R_{t+1..k} | S_t=i` means, quantiles, CVaR, realized vol.
+  *Look for:* materially different distributions across states.
+  *Interpret:* If indistinguishable → segmentation not economic; revisit features/emissions.
+
+* **Mutual information (MI)**
+  *How:* kNN MI between `S_t` (or posterior) and `R_{t+1}`.
+  *Look for:* positive, stable MI; slow decay over time.
+  *Interpret:* MI decays → add exogenous covariates (TVTP) or refresh features/retrain.
+
+* **Event predictiveness (drawdowns, spikes)**
+  *How:* AUROC/PR-AUC for events (e.g., DD > q) using state/posteriors.
+  *Look for:* AUROC > 0.6 (context-dependent) with stable CIs.
+  *Interpret:* If weak → recalibrate thresholds or augment with change-point detector.
+
+* **Calibration to risk events**
+  *How:* reliability curves of predicted risk vs realized; Expected Calibration Error (ECE).
+  *Look for:* near-diagonal reliability; low ECE.
+  *Interpret:* Miscalibration → recalibrate to event space or adjust decision thresholds per state.
+
+* **Lead/lag to external events**
+  *How:* align regime switches with vol spikes/macro; count leads/lags.
+  *Look for:* consistent lead/near-coincident switches.
+  *Interpret:* If lagging → increase persistence bias cautiously, add hysteresis/min-hold to avoid whipsaw while accepting lag.
+
+* **In-state response surfaces & feature importance**
+  *How:* simple models within each state (e.g., L1/logit) or partial-dependence of features vs `R_{t+1}`.
+  *Look for:* stable, interpretable drivers per state.
+  *Interpret:* Use to define state-specific “do-trade/do-not-trade” zones.
+
+---
+
+# C) Trading performance (per-state & overall)
+
+* **Core performance & risk**
+  *How:* Annualized return, Sharpe/Sortino, Calmar, Max DD, skew/kurtosis.
+  *Look for:* risk-adjusted gains > your benchmark; controlled tails.
+  *Interpret:* Poor tails → add transition policy or hedges; revisit position sizing by posterior confidence.
+
+* **PnL by state & concentration**
+  *How:* contribution to PnL and time-in-state vs PnL share.
+  *Look for:* over-concentration (e.g., 20% time → 90% PnL).
+  *Interpret:* Cap exposure in dominant state; improve weak states or avoid them.
+
+* **Switching cost attribution**
+  *How:* PnL within ±m bars around switches; turnover & slippage decomposition.
+  *Look for:* meaningful negative PnL around switches; high turnover.
+  *Interpret:* Move to soft gating, add hysteresis/min-hold; reduce needless flips.
+
+* **Hard vs soft gating comparison**
+  *How:* argmax routing vs posterior-weighted blend; compare ΔSharpe, ΔDD, Δturnover.
+  *Look for:* smoother PnL and lower costs with soft gating (often).
+  *Interpret:* Keep the superior net-of-costs variant; consider confidence-scaled sizing.
+
+* **Robustness & scenarios**
+  *How:* rolling window Sharpe/hit-rate; stress tests (vol/liquidity shocks).
+  *Look for:* graceful degradation; no catastrophic failure modes.
+  *Interpret:* If fragile → add transition/hedge mode; reduce leverage in high-entropy periods.
+
+* **Capacity vs turnover**
+  *How:* relate average position & turnover to expected impact.
+  *Look for:* acceptable impact at target AUM.
+  *Interpret:* If limited → throttle size in high-turnover states.
+
+---
+
+# D) Transition & uncertainty diagnostics
+
+* **Uncertainty thresholds**
+  *How:* monitor `H_t`, `max_p_t`, posterior gap (top–second).
+  *Look for:* `max_p_t < 0.6`, rising entropy spikes.
+  *Interpret:* Trigger transition/neutral policy; reduce size.
+
+* **Posterior change magnitude**
+  *How:* `Δ_t = ||p_t − p_{t−1}||_1`.
+  *Look for:* large spikes around boundaries.
+  *Interpret:* Use as switch risk signal; add temporary hedges.
+
+* **Run-length vs expected duration (late-cycle)**
+  *How:* compare current run-length to `E[D_i]` CI.
+  *Look for:* “overstayed” states.
+  *Interpret:* Tighten risk; prepare for switch.
+
+* **Ensemble agreement (if used)**
+  *How:* HMM vs change-point detector (or multi-timescale HMMs).
+  *Look for:* agreement on major shifts.
+  *Interpret:* Require consensus for big reallocations if false positives are costly.
+
+* **Multiscale consistency**
+  *How:* correlation/consistency of hourly vs daily posteriors.
+  *Look for:* persistent conflicts.
+  *Interpret:* Build a meta-gater or prioritize the scale with better OOS utility.
+
+---
+
+# E) Data & pipeline health
+
+* **Missing/NaN & latency**
+  *How:* counts, % missing, ingestion lag.
+  *Look for:* low, stable rates; bounded lag.
+  *Interpret:* Breaches → block trading, repair pipeline.
+
+* **Feature drift**
+  *How:* PSI or KS tests vs reference window.
+  *Look for:* PSI > \~0.2 or KS significant.
+  *Interpret:* Retrain, rescale, or refresh features.
+
+* **Outliers / winsorization rate**
+  *How:* count of clipped points.
+  *Look for:* spikes during stress.
+  *Interpret:* Consider heavy-tailed emissions or robust scaling.
+
+---
+
+## Quick mapping from findings → fixes (interpretable actions)
+
+* **Chattering / too many flips:** add hysteresis or min-hold; try Sticky HMM.
+* **Unrealistic dwell times:** adopt HSMM (explicit durations).
+* **Poor separation / outlier sensitivity:** switch to Student-t or GMM emissions; refine features.
+* **State instability across refits:** simplify Σ (diagonal/shrinkage), fewer states, or Bayesian HMM with priors.
+* **Weak predictive utility:** add exogenous covariates (TVTP); refresh features; ensemble with change-point detection.
+* **High switch costs:** move to posterior-weighted soft gating; apply confidence-scaled sizing.
+* **Frequent high-entropy periods:** implement dedicated transition/neutral policy and throttle exposure.
+* **Non-stationary transitions:** use TVTP or increase retrain cadence.
+
+# HMM Enhancement Checklist
+
+Each item includes **How it works**, **Why it helps**, **Best when**, **Quick start**, **Caveats**.
+
+---
+
+## 1) Sticky HMM (Persistence Bias)
+
+* **How:** Add κ to self-transition logits so `a_ii` increases; encourages longer stays.
+* **Why:** Reduces jitter/chattering; aligns with persistent market regimes.
+* **Best when:** Frequent rapid flips; unrealistic short dwell times.
+* **Quick start:** κ ∈ \[0.5, 2.0] (tune), monitor switching rate & Sharpe.
+* **Caveats:** Too sticky → laggy switches, missed turning points.
+
+## 2) HSMM (Hidden Semi-Markov)
+
+* **How:** Replace geometric dwell with explicit duration distribution (e.g., Poisson/NegBin).
+* **Why:** Matches empirical regime lengths; cleaner transitions.
+* **Best when:** Dwell-time KS mismatch is high; known cycle lengths.
+* **Quick start:** Start with Poisson durations; fit via EM variants.
+* **Caveats:** More parameters; heavier compute.
+
+## 3) TVTP HMM (Time-Varying Transitions)
+
+* **How:** Transitions `A_t = softmax(β·Z_t)` depend on covariates (macro, liquidity, term structure).
+* **Why:** Captures that switch likelihood changes with context.
+* **Best when:** Regime changes correlate with exogenous signals.
+* **Quick start:** Add small set of stable covariates; regularize β.
+* **Caveats:** Risk of overfitting; validate OOS.
+
+## 4) Heavy-Tail Emissions (Student-t / Mixtures)
+
+* **How:** Replace Gaussian with Student-t or GMM to model fat tails/mixtures.
+* **Why:** Robust to outliers; better state separation in volatile data.
+* **Best when:** Returns have heavy tails; outlier sensitivity is high.
+* **Quick start:** Student-t with ν tuned (e.g., 4–10).
+* **Caveats:** More complex likelihood; careful initialization.
+
+## 5) Covariance Simplification & Shrinkage
+
+* **How:** Use diagonal Σ, or shrink full Σ toward diagonal (Ledoit-Wolf).
+* **Why:** Improves stability with many features, few samples.
+* **Best when:** High-dimensional feature set; unstable Σ estimates.
+* **Quick start:** Start diagonal, then add shrinkage if separation suffers.
+* **Caveats:** May underfit cross-feature dependence.
+
+## 6) State Count Selection via ICL + OOS LL
+
+* **How:** Grid search states; pick low ICL with strong OOS LL.
+* **Why:** Balances parsimony and crisp assignments.
+* **Best when:** You see micro-states with little economic value.
+* **Quick start:** Try K∈{2..6}; prefer simpler if tie.
+* **Caveats:** Re-assess as features evolve.
+
+## 7) Bayesian HMM (Priors & Uncertainty)
+
+* **How:** Put priors on A, μ, Σ; infer posteriors (VB/MCMC).
+* **Why:** Quantifies parameter uncertainty; stabilizes fits.
+* **Best when:** Small samples; unstable refits.
+* **Quick start:** Conjugate priors (NIW for μ,Σ; Dirichlet for A).
+* **Caveats:** Extra complexity/computation.
+
+## 8) Soft Gating (Posterior-Weighted Blending)
+
+* **How:** Position = Σ\_i p(S\_t=i) · position\_i.
+* **Why:** Reduces whipsaw costs at boundaries; smoother PnL.
+* **Best when:** Frequent near-ties in posteriors; high costs.
+* **Quick start:** Start linear blend; cap exposure by `max_p_t`.
+* **Caveats:** Can dilute alpha if states are very distinct.
+
+## 9) Hysteresis & Min-Hold Rules
+
+* **How:** Require confirmatory bars (t→t+1) or minimum dwell before switching.
+* **Why:** Filters noise; lowers turnover and slippage.
+* **Best when:** Chattering around boundaries.
+* **Quick start:** 1–3 bar confirmation; 3–5 bar min-hold.
+* **Caveats:** Adds lag; may miss sharp reversals.
+
+## 10) Dedicated Transition Policy
+
+* **How:** Detect transitions (entropy spike or Δposterior), route to neutral/hedged strategies (pairs, collars, reduced gross).
+* **Why:** Cuts drawdowns during uncertain handoffs.
+* **Best when:** Boundary periods are PnL-negative.
+* **Quick start:** Trigger when `max_p_t<0.6` or `Δ||p||_1>0.5`.
+* **Caveats:** Too sensitive triggers can under-invest.
+
+## 11) Multiscale Ensemble (e.g., Hourly + Daily HMMs)
+
+* **How:** Combine posteriors from short/long horizons in a meta-gater.
+* **Why:** Captures local noise and structural drift simultaneously.
+* **Best when:** Signals differ across timescales.
+* **Quick start:** Features at both horizons; logistic meta-model on posteriors.
+* **Caveats:** Complexity; guard against double-counting.
+
+## 12) Change-Point Detection Ensemble
+
+* **How:** Pair HMM with Bayesian online change-point; switch only on agreement.
+* **Why:** More robust regime changes; fewer false flips.
+* **Best when:** False switches are costly.
+* **Quick start:** BOCPD with simple hazard; AND-gate with HMM.
+* **Caveats:** Slower response; may miss early pivots.
+
+## 13) Refit & Drift Governance
+
+* **How:** Monitor OOS LL, MI, and calibration; retrain on triggers (or schedule).
+* **Why:** Markets evolve; prevent performance decay.
+* **Best when:** Feature/return distributions drift.
+* **Quick start:** Rolling refit every N days or on LL drop >1σ.
+* **Caveats:** State relabeling—use alignment & ARI checks.
+
+## 14) Feature Engineering Hygiene
+
+* **How:** Robust scaling, outlier winsorization; sparse/orthogonal features; optional PCA.
+* **Why:** Stabilizes emissions; improves separation.
+* **Best when:** High-dimensional noisy inputs.
+* **Quick start:** Winsorize 1–99th pct; z-score; try PCA(>80% var).
+* **Caveats:** Keep features economically interpretable.
+
+---
+
+# Implementation Notes (quick recipes)
+
+* **Posterior Entropy:** `H_t = -Σ p_i log(p_i + 1e-12)`
+* **Switching Rate:** `#(state_t ≠ state_{t-1}) / time`
+* **Dwell-Time KS:** Compare empirical run-lengths per state vs geometric(`1−a_ii`)
+* **MI Estimate:** kNN MI (e.g., Kraskov) between `S_t` and `R_{t+1}`
+* **Soft Gating Position:** `w_t = Σ_i p_i · w_i`, then cap `||w_t||` by `max_p_t`
+
+

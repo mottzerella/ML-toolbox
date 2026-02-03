@@ -1,0 +1,8 @@
+---
+alwaysApply: true
+---
+
+
+
+Whenever you create a backtest, log the strategy config metadata somewhere so we can track progress
+

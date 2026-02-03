@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "ml-analysis": {
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/ML-toolbox/dist/index.js", "--transport=stdio"]
+    }
+  }
+}
+

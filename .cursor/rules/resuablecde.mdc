@@ -1,0 +1,4 @@
+---
+alwaysApply: true
+---
+Write code files and structure workflows, applications, and programs in a sustainable, reproduceable way that makes it easier for them to be altered or repurposed later in different situations.  Use configs whenever possible.   One example of this is to sure that variables are instantiated at the beginning of the file in a dedicated configuration section. 

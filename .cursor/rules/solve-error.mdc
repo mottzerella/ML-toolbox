@@ -1,0 +1,13 @@
+---
+description: Any error
+alwaysApply: false
+---
+WHEN there is an error or bug, do the following:
+
+ALWAYS read the traceback and carefully consider the error message as valuable information, and then consult the documentation if you have it in context, or use Firecrawl MCP web search tools to obtain it and use it as reference, because import fixes should be easy. 
+Don't just do a mental walkthrough, actually call the tools
+Call the analytical-problem-solver mcp tools to help
+
+Use the code-review mcp server tools (code-review-mcp, codereviewmcp) to ensure that the code is correct, and augment this process by using the Analytical-Problem-Solver mcp tools to ensure the logic is correct and that you maintain a holistic approach.  You should be looking at how all of the pieces of this application work together and use the aforementioned tools to check things like dependency and variable consistency, logic, and overall data flow.  After you have a clear picture of what's occurring at both a broad and granular level, postulate 5-7 possible causes for the error, narrow those down to 2-3 most likely culprits, and finally use the sequentialthinking mcp tool to develop a comprehensive, step-by-step plan to eradicate the error while maintaining application consistency.error or bug, do the following:
+
+After every new implementation, use the mcp tools from the code-review mcp server tools to ensure that the changes you have made and the progress you are reporting on is actually accurate and will stand up to intense scruitiny 

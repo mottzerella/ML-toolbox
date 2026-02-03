@@ -1,0 +1,1 @@
+Read the attached documentation completely and thoroughly. It includes a previous chat session with important context with regard to what we are currently working on and have been working on in the past. Use it to inform your decisions and train of thought. Pick up where you left off

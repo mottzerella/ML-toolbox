@@ -1,0 +1,10 @@
+---
+alwaysApply: true
+---
+Always use the sequentialthinking mcp tool (also known as server-sequential-thinking) to help you plan your next action. Use it to orient yourself, to keep yourself from getting stuck, and from getting 'tunnel vision'
+
+When you reach a meaningful or critical juncture in your work in building new features or connecting existing features, conduct a summary check of your work, using the code-review mcp tool to ensure the technical implementation is correct, and the analytical-problem-solver mcp tools to highlight any areas of potential inconsistency.
+
+When you are solving an error actively, use the analytical-problem-solver mcp tools like to expand scope and hunt down future errors at the same time, and use the code-review mcp tools to ensure that your implementations are always sound.
+
+After every new implementation, use the tools from the code-review mcp server tools to ensure that the changes you have made and the progress you are reporting on is actually accurate and will stand up to intense scruitiny 

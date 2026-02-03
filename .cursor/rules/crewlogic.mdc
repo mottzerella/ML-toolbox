@@ -1,0 +1,6 @@
+---
+alwaysApply: false
+---
+The deterministic regime-detection engine uses slightly different horizons and has a longer-term, wider, more holistic view than the Agent Crew, and in the past we have gotten good results using just the deterministic rule-based engine. Ensure that the Crew always takes the deterministic rule-based recommendations and regime label strongly into consideration, because it may often be right, just not specific enough to rely upon as a sole guide.
+
+Ensure that all indicators, when built and applied in logic, are percentalized, so they are effectively normalized across assets. Do not use hardcoded indicator numbers for thresholds. 

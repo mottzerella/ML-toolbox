@@ -1,0 +1,7 @@
+---
+description:
+globs:
+alwaysApply: true
+---
+When using a to-do list: Before marking any task complete, check your work to ensure that you have fulfilled the requirements of the task and that your work would stand up to your own scruitiny if you were to have to review it and critique it yourself.  
+Use the code-review mcp tools and analytical-problem-solver mcp tools to help you conduct this investigation and ensure that your implementations are accurate and complete

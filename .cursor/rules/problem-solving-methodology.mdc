@@ -1,0 +1,169 @@
+---
+description: When solving an issue or debugging
+alwaysApply: false
+---
+# Problem-Solving Methodology Rules
+
+## Description
+These rules define the systematic approach to debugging and problem-solving to prevent doom spirals and ensure efficient resolution of issues.
+
+## File Patterns
+```
+**/*
+```
+
+## Core Principles
+
+### 1. RESEARCH FIRST, NEVER GUESS
+- **ALWAYS examine actual source code before attempting fixes**
+- **ALWAYS check working examples in the codebase first**
+- **NEVER make assumptions about how external libraries work**
+- **NEVER start implementing solutions without understanding the root cause**
+
+#### Implementation Steps:
+1. Read the actual source code of external libraries/dependencies
+2. Find and analyze working examples in the codebase
+3. Compare working vs. failing implementations line by line
+4. Document what you find before proposing solutions
+
+### 2. VERIFY EVERY ASSUMPTION WITH FACTS
+- **NEVER state something as fact without verification**
+- **ALWAYS provide evidence for claims**
+- **NEVER say "both services do X" without checking both services**
+- **ALWAYS cite specific files and line numbers when making claims**
+
+#### Verification Checklist:
+- [ ] Have I actually looked at the code I'm referencing?
+- [ ] Can I provide specific file paths and line numbers?
+- [ ] Have I tested my assumptions?
+- [ ] Am I stating facts or making educated guesses?
+
+### 3. FOLLOW WORKING PATTERNS, DON'T REINVENT
+- **ALWAYS start with existing working patterns**
+- **NEVER create complex custom solutions when simple ones exist**
+- **ALWAYS understand WHY something works before modifying it**
+- **NEVER deviate from working patterns without clear justification**
+
+#### Pattern Analysis Process:
+1. Identify working examples in the codebase
+2. Document exactly how they work
+3. Identify the minimal differences between working and failing code
+4. Apply the working pattern first, then optimize if needed
+
+### 4. SYSTEMATIC ANALYSIS OVER TRIAL-AND-ERROR
+- **NEVER use trial-and-error as the primary debugging method**
+- **ALWAYS create a systematic plan before implementing changes**
+- **NEVER make multiple changes simultaneously**
+- **ALWAYS test one change at a time**
+
+#### Systematic Debugging Process:
+1. **Understand**: What exactly is the problem?
+2. **Research**: What do working examples do?
+3. **Compare**: What are the specific differences?
+4. **Hypothesize**: What is the most likely root cause?
+5. **Test**: Make one targeted change
+6. **Verify**: Did it fix the problem completely?
+7. **Document**: Record what was learned
+
+### 5. COMPLETE SOLUTIONS, NOT PARTIAL FIXES
+- **NEVER accept "mostly working" as done**
+- **ALWAYS ensure ALL tests pass**
+- **NEVER leave failing tests for later**
+- **ALWAYS verify the complete solution works end-to-end**
+
+#### Definition of Complete:
+- All tests pass
+- All linting passes
+- All type checking passes
+- No known issues remain
+- Documentation is updated
+- Solution is verified in realistic scenarios
+
+### 6. INTEGRATION COMPLEXITY AWARENESS
+- **ALWAYS understand the complete flow of integrated systems**
+- **NEVER focus on individual components in isolation**
+- **ALWAYS trace the data/request flow end-to-end**
+- **NEVER underestimate middleware, decorators, and state interactions**
+
+#### Integration Analysis:
+1. Map the complete request/data flow
+2. Identify all middleware and decorators involved
+3. Understand state management and data transformations
+4. Test the integration points specifically
+
+## Anti-Patterns to Avoid
+
+### 1. The Assumption Trap
+- ❌ "Both services probably do the same thing"
+- ✅ "Let me check both services to see exactly what they do"
+
+### 2. The Complexity Bias
+- ❌ "This needs a sophisticated solution"
+- ✅ "What's the simplest thing that could work?"
+
+### 3. The Partial Fix Acceptance
+- ❌ "Most tests pass, that's good enough"
+- ✅ "All tests must pass before we're done"
+
+### 4. The Trial-and-Error Spiral
+- ❌ "Let me try this random approach"
+- ✅ "Let me understand the problem first"
+
+### 5. The Reinvention Wheel
+- ❌ "I'll create my own solution"
+- ✅ "How do working examples solve this?"
+
+## Mandatory Process for All Debugging
+
+### Phase 1: Investigation (REQUIRED)
+1. **Read the Error**: What exactly is failing?
+2. **Find Working Examples**: Where does this work in the codebase?
+3. **Read Source Code**: What do external dependencies actually do?
+4. **Compare Implementations**: What are the specific differences?
+5. **Document Findings**: Write down what you discovered
+
+### Phase 2: Analysis (REQUIRED)
+1. **Root Cause Hypothesis**: What is the most likely cause?
+2. **Evidence Supporting**: What evidence supports this hypothesis?
+3. **Alternative Explanations**: What else could it be?
+4. **Minimal Change Plan**: What's the smallest change to test the hypothesis?
+
+### Phase 3: Implementation (REQUIRED)
+1. **Single Change**: Make only one change at a time
+2. **Test Immediately**: Verify the change works
+3. **Complete Verification**: Ensure ALL tests pass
+4. **Document Solution**: Record what was changed and why
+
+### Phase 4: Verification (REQUIRED)
+1. **Full Test Suite**: All tests must pass
+2. **Integration Testing**: Test realistic scenarios
+3. **Documentation Update**: Update relevant documentation
+4. **Knowledge Sharing**: Document lessons learned
+
+## Emergency Brake Conditions
+
+Stop immediately and reassess if:
+- You've been working on the same issue for more than 2 hours without progress
+- You're making changes without understanding why
+- You're accepting partial solutions
+- You're creating complex workarounds for simple problems
+- You're not following working patterns from the codebase
+
+## Success Metrics
+
+A problem is only considered solved when:
+- ✅ Root cause is clearly understood and documented
+- ✅ Solution follows existing working patterns
+- ✅ All tests pass without exception
+- ✅ Solution is the minimal change necessary
+- ✅ Integration points are verified
+- ✅ Documentation is updated
+- ✅ Lessons learned are recorded
+
+## Remember
+
+**Debugging is detective work, not guesswork.**
+
+The goal is not to fix the problem as quickly as possible, but to understand the problem completely and fix it correctly the first time. Taking time to research and understand always saves time in the long run.
+
+**When in doubt, read the source code.**
